@@ -48,6 +48,18 @@ Model token settings default to 256,000 context-window tokens (maxContextWindowT
 
 SDK 3.65.0 dispatches authenticated delegation before specialist conversation fallback. The manifest requests delegation, work tracking, directory and conversation reads, personal commitments and model interpretation. These declarations require reviewed grants; existing resource permissions and approval rules still apply. The shared SDK owns coordinator reporting and wake recovery.
 
+## QA execution environment
+
+Priya runs routine repository builds, tests, static checks, and headless end-to-end checks in the
+assigned QA VM. Code review downloads the broker-pinned revision into that VM and checks that its
+original files are unchanged after validation. Office development images expose their prepared
+Chromium through the validation shell.
+
+Use the exact approved planning constraint `QA verification requires separate compute.` or
+`Browser verification requires separate compute.` when the test needs an approved separate runner.
+The delivery owner routes those checks to that runner. Priya reports an environment blocker and
+does not substitute results from the QA VM.
+
 ## Execution contract (2.0.2)
 
 Execution uses one `work.execution.run` capability and `WorkExecutionAssignment` from SDK/WorkManagement.Contracts 4.0.0. Task and aggregate scopes retain their distinct authority checks within that envelope. Upgrade the platform and executing agents together; no legacy execution adapter remains.
