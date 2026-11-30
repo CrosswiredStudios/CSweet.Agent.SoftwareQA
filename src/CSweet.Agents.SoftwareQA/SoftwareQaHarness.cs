@@ -26,7 +26,7 @@ internal static class SoftwareQaHarness
             {
                 Instructions = instructions,
                 Tools = [shell.AsAIFunction("execute_validation_command",
-                    "Run an inspection, restore, build, test, static-analysis, headless E2E, or local Git command.",
+                    "Run inspection, restore, build, test, static-analysis, headless E2E, or read-only Git in the assigned QA VM.",
                     requireApproval: false)]
             },
 #pragma warning disable MAAI001
@@ -45,24 +45,27 @@ internal static class SoftwareQaHarness
         return options;
     }
 
-    internal static LocalShellExecutor CreateShell(string workspace) =>
-        new(new LocalShellExecutorOptions
+    internal static LocalShellExecutor CreateShell(string workspace)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["PATH"] = Environment.GetEnvironmentVariable("PATH"),
+            ["HOME"] = "/tmp/csweet-qa",
+            ["DOTNET_CLI_HOME"] = "/tmp/csweet-qa/dotnet",
+            ["NUGET_PACKAGES"] = "/tmp/csweet-qa/nuget",
+            ["HTTP_PROXY"] = Environment.GetEnvironmentVariable("HTTP_PROXY"),
+            ["HTTPS_PROXY"] = Environment.GetEnvironmentVariable("HTTPS_PROXY"),
+            ["ALL_PROXY"] = Environment.GetEnvironmentVariable("ALL_PROXY"),
+            ["NO_PROXY"] = Environment.GetEnvironmentVariable("NO_PROXY"),
+            ["CI"] = "true"
+        };
+        SoftwareQaEnvironment.UsePreparedBrowser(environment);
+        return new(new LocalShellExecutorOptions
         {
             WorkingDirectory = workspace,
             ConfineWorkingDirectory = true,
             CleanEnvironment = true,
-            Environment = new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["PATH"] = Environment.GetEnvironmentVariable("PATH"),
-                ["HOME"] = "/tmp/csweet-qa",
-                ["DOTNET_CLI_HOME"] = "/tmp/csweet-qa/dotnet",
-                ["NUGET_PACKAGES"] = "/tmp/csweet-qa/nuget",
-                ["HTTP_PROXY"] = Environment.GetEnvironmentVariable("HTTP_PROXY"),
-                ["HTTPS_PROXY"] = Environment.GetEnvironmentVariable("HTTPS_PROXY"),
-                ["ALL_PROXY"] = Environment.GetEnvironmentVariable("ALL_PROXY"),
-                ["NO_PROXY"] = Environment.GetEnvironmentVariable("NO_PROXY"),
-                ["CI"] = "true"
-            },
+            Environment = environment,
             Timeout = TimeSpan.FromMinutes(15),
             MaxOutputBytes = 128 * 1024,
             AcknowledgeUnsafe = true,
@@ -77,4 +80,5 @@ internal static class SoftwareQaHarness
                     @"(^|[;&|]\s*)(shutdown|reboot|kill|pkill|killall)\b"
                 ], allowList: null, custom: null)
         });
+    }
 }

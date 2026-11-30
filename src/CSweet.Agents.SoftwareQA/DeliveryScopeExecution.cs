@@ -13,6 +13,8 @@ public sealed partial class SoftwareQaAgent
         {
             if (assignment.StageKey != "quality" || assignment.Candidate is not { } candidate)
                 throw new InvalidOperationException("QA requires the assigned aggregate quality candidate.");
+            var input = assignment.Input.Deserialize<WorkExecutionInputV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            SoftwareQaEnvironment.RequireLocalVerification(input?.Planning?.Constraints);
             if (candidate.Repositories.Count == 0)
             {
                 var selection = new AgentLlmSelection(Settings.GetGuid("llmProviderId") ??
@@ -20,7 +22,6 @@ public sealed partial class SoftwareQaAgent
                 var client = _llmFactory is null ? context.CreateChatClient(selection) : await _llmFactory.CreateChatClientAsync(selection, ct);
                 return await DeliveryScopeReview.ExecuteAsync(assignment, context, client, ct);
             }
-            var input = assignment.Input.Deserialize<WorkExecutionInputV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             await using var workspace = await DeliveryCandidateWorkspace.MaterializeAsync(assignment, context, ct);
             await RunHarnessAsync(workspace.Path,
                 "Run full aggregate testing and regression for EVERY repository under repositories/<repositoryId N format>, and QA all exact documents under documents/. " +
@@ -28,7 +29,7 @@ public sealed partial class SoftwareQaAgent
                 "Write .csweet/qa-outcome.json with {deliveryCandidateDigest,verdict,summary,criteria:[{criterion,status,evidence}]," +
                 "validations:[{command,status,exitCode,diagnosticExcerpt}],findings:[{title,severity,description,reproductionSteps,expectedBehavior,actualBehavior,evidence}],remainingRisks:[]}. " +
                 "Use Passed|Failed|Blocked statuses, cover every exact criterion and retain the supplied complete candidate digest.\n" +
-                JsonSerializer.Serialize(new { assignment.Scope, assignment.Instructions, Candidate = candidate, input.Planning }), context, ct);
+                JsonSerializer.Serialize(new { assignment.Scope, assignment.Instructions, Candidate = candidate, Planning = input?.Planning }), context, ct);
             var report = await ReadOutcomeAsync(workspace.Path, ct);
             if (report.DeliveryCandidateDigest != candidate.Digest) throw new InvalidOperationException("QA did not identify the exact complete candidate digest.");
             await workspace.VerifySourceUnchangedAsync(ct);
@@ -44,7 +45,7 @@ public sealed partial class SoftwareQaAgent
             if (approved && (candidate.Repositories.Any(r => result.Validations.All(v => v.RepositoryId != r.RepositoryId)) ||
                 result.Validations.Any(x => !x.Succeeded || x.ExitCode != 0) || report.Findings.Count > 0))
                 throw new InvalidOperationException("Passing release QA requires successful identified validation for every repository and no findings.");
-            DeliveryScopeReview.Validate(result, candidate.Digest, input.Planning!.AcceptanceCriteria);
+            DeliveryScopeReview.Validate(result, candidate.Digest, input!.Planning!.AcceptanceCriteria);
             return DeliveryScopeReview.Outcome(assignment, result);
         }
         catch (OperationCanceledException) { throw; }

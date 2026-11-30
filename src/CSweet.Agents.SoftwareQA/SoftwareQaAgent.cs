@@ -64,6 +64,8 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
             input.AcceptanceCriteria is not { Count: > 0 })
             return AgentWorkResult.Failure(
                 "objective, requirements, and acceptanceCriteria are required.");
+        if (SoftwareQaEnvironment.RequiresSeparateCompute(input.AcceptanceCriteria))
+            return AgentWorkResult.Failure(SoftwareQaEnvironment.ExternalRunnerRequired);
         var path = Path.GetFullPath("/workspace");
         if (!Directory.Exists(path))
             return AgentWorkResult.Failure("The validation workspace does not exist.");
@@ -94,6 +96,8 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         {
             var item = await context.Platform.Work.ReadItemAsync(
                 new WorkItemReference(assignment.BoardId, assignment.TaskItemId), cancellationToken);
+            SoftwareQaEnvironment.RequireLocalVerification(item.Planning is { } planning
+                ? planning.Constraints : item.Delivery?.Constraints);
             if (ArtifactDeliveryReview.Supports(assignment))
             {
                 var selection = new AgentLlmSelection(Settings.GetGuid("llmProviderId") ??
@@ -167,23 +171,16 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         await context.ReportProgressAsync(
             new { stage = "preparing", itemId = item.Id, quality.SourceCommitSha },
             cancellationToken);
-        var workspace = await context.Platform.Git.PrepareAsync(
-            new PrepareGitWorkspaceRequest(
-                item.Id, assignmentRevision, Key(operationId, "prepare")),
-            cancellationToken);
-        if (!string.Equals(workspace.BaseCommitSha, quality.SourceCommitSha,
-                StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Prepared workspace does not match the QA source.");
-
-        var path = Path.GetFullPath(workspace.Path);
-        var expectedRoot = Path.GetFullPath("/workspace") + Path.DirectorySeparatorChar;
-        if (!path.StartsWith(expectedRoot, StringComparison.Ordinal) || !Directory.Exists(path))
-            throw new InvalidOperationException("Platform returned an invalid QA workspace.");
-
+        var exact = await SoftwareQaWorkspace.PrepareAsync(item.Id, quality.RepositoryId, quality.SourceCommitSha,
+            assignmentRevision, Key(operationId, "prepare"), context, cancellationToken);
+        var workspace = exact.Workspace;
+        var path = workspace.Path;
+        ResetOutcome(path);
         var prompt = BuildPrompt(operationId, item, quality);
         await RunHarnessAsync(path, prompt, context, cancellationToken);
         var outcome = await ReadOutcomeAsync(path, cancellationToken);
         ValidateOutcome(outcome, quality);
+        await exact.VerifySourceUnchangedAsync(cancellationToken);
         var inspection = await context.Platform.Git.InspectAsync(
             new InspectGitWorkspaceRequest(workspace.WorkspaceId, assignmentRevision),
             cancellationToken);
@@ -244,6 +241,12 @@ Every entry must be bounded and supported by observed evidence.
 </qa_assignment>
 """;
 
+    private static void ResetOutcome(string workspace)
+    {
+        var path = Path.Combine(workspace, ".csweet", "qa-outcome.json");
+        if (File.Exists(path)) File.Delete(path);
+    }
+
     private static async Task<SoftwareQaOutcome> ReadOutcomeAsync(
         string workspace, CancellationToken cancellationToken)
     {
@@ -251,10 +254,11 @@ Every entry must be bounded and supported by observed evidence.
         if (!path.StartsWith(workspace + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
             !File.Exists(path))
             throw new InvalidOperationException("QA harness did not produce its structured outcome.");
-        await using var stream = File.OpenRead(path);
-        var outcome = await JsonSerializer.DeserializeAsync<SoftwareQaOutcome>(
-            stream, new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken)
-            ?? throw new InvalidOperationException("QA outcome is empty.");
+        SoftwareQaOutcome outcome;
+        await using (var stream = File.OpenRead(path))
+            outcome = await JsonSerializer.DeserializeAsync<SoftwareQaOutcome>(
+                stream, new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken)
+                ?? throw new InvalidOperationException("QA outcome is empty.");
         File.Delete(path);
         return outcome;
     }
