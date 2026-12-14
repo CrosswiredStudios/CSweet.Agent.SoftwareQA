@@ -24,6 +24,7 @@ public sealed partial class SoftwareQaAgent
             }
             await using var workspace = await DeliveryCandidateWorkspace.MaterializeAsync(assignment, context, ct);
             await RunHarnessAsync(workspace.Path,
+                (assignment.QualityDeployment == null ? "" : DeliveryInstructions.Review + "\n") +
                 "Run full aggregate testing and regression for EVERY repository under repositories/<repositoryId N format>, and QA all exact documents under documents/. " +
                 "Do not change source. Every validation command must include the repository identifier in its path. " +
                 "Write .csweet/qa-outcome.json with {deliveryCandidateDigest,verdict,summary,criteria:[{criterion,status,evidence}]," +

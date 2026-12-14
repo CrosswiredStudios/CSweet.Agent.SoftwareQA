@@ -133,7 +133,7 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
             }
             var qa = await ExecuteAssignmentAsync(
                 assignment.AttemptId, assignment.AssignmentRevision,
-                item, quality, context, cancellationToken);
+                item, quality, context, cancellationToken, assignment);
             var disposition = qa.Verdict == QualityVerdicts.Blocked
                 ? WorkExecutionDispositions.Blocked : WorkExecutionDispositions.Completed;
             var outcomeCode = qa.Verdict == QualityVerdicts.Passed ? "passed" :
@@ -166,8 +166,21 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
     private async Task<SoftwareQaOutcome> ExecuteAssignmentAsync(
         Guid operationId, long assignmentRevision,
         WorkItem item, SoftwareQualityBrief quality,
-        AgentRuntimeContext context, CancellationToken cancellationToken)
+        AgentRuntimeContext context, CancellationToken cancellationToken, WorkExecutionAssignment? assignment = null)
     {
+        if (assignment?.QualityDeployment is { } qa)
+        {
+            if (qa.Deployment.CommitSha != quality.SourceCommitSha || qa.Deployment.RepositoryId != quality.RepositoryId)
+                throw new InvalidOperationException("The reserved site does not match the approved integration.");
+            await using var deployed = await DeliveryCandidateWorkspace.OpenDeploymentAsync(assignment, context, cancellationToken);
+            var root = Path.Combine(deployed.Path, "repositories", quality.RepositoryId.ToString("N"));
+            await RunHarnessAsync(root, DeliveryInstructions.Review + "\n" + BuildPrompt(operationId, item, quality)
+                .Replace("Run real repository checks", "Run real functional checks on site"), context, cancellationToken);
+            var report = await ReadOutcomeAsync(root, cancellationToken);
+            ValidateOutcome(report, quality);
+            await deployed.VerifySourceUnchangedAsync(cancellationToken);
+            return report;
+        }
         await context.ReportProgressAsync(
             new { stage = "preparing", itemId = item.Id, quality.SourceCommitSha },
             cancellationToken);

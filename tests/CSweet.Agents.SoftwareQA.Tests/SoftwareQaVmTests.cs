@@ -126,6 +126,36 @@ public sealed class SoftwareQaVmTests : IDisposable
         finally { fixture.RemoveWorkspace(); }
     }
 
+    [Theory, Trait("Category", "AgentHarness")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reserved_site_is_tested_without_git_and_corrupt_bytes_are_refused(bool corrupt)
+    {
+        var f = new Fixture();
+        var assignment = f.Assignment();
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+        using (var writer = new StreamWriter(zip.CreateEntry("index.html").Open())) writer.Write(Source);
+        var bytes = buffer.ToArray();
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var qa = new QaDeployment(Guid.NewGuid(), assignment.StageExecutionId, Commit,
+            new(f.RepositoryId, Guid.NewGuid(), Commit, hash, 5, "/pinned"), bytes.Length);
+        if (corrupt) bytes[^1] ^= 1;
+        var runtime = f.Runtime(deployed: true).RegisterCapability<ReadQaArtifact, QaArtifactPage>(
+            ProjectPipelineCapabilities.QaArtifact, (r, _) =>
+            {
+                Assert.Equal(new ReadQaArtifact(qa.ReservationId, assignment.AttemptId, 5, 0), r);
+                return Task.FromResult(new QaArtifactPage(0, bytes));
+            });
+        var host = await HostAsync(runtime, f.Installation);
+        var result = await host.ExecuteCapabilityAsync(WorkManagementCapabilityNames.ExecutionRun, assignment with { QualityDeployment = qa });
+        Assert.True(result.Succeeded, result.Error);
+        var outcome = result.Value!.Value.Deserialize<WorkExecutionOutcomeV1>(Json)!;
+        Assert.True(outcome.OutcomeCode == (corrupt ? "blocked" : "passed"), outcome.Summary);
+        Assert.Equal(corrupt ? 0 : 2, f.ModelCalls);
+        Assert.Equal(0, f.Pulls);
+    }
+
     private static async Task<TestHost> HostAsync(AgentTestRuntime runtime, Guid installation)
     {
         var host = new TestHost(new SoftwareQaAgent(), runtime, installationId: installation.ToString());
@@ -176,7 +206,7 @@ public sealed class SoftwareQaVmTests : IDisposable
             };
         }
 
-        internal AgentTestRuntime Runtime(bool mutateSource = false) => new AgentTestRuntime()
+        internal AgentTestRuntime Runtime(bool mutateSource = false, bool deployed = false) => new AgentTestRuntime()
             .RegisterCapability<WorkItemReference, WorkItem>(WorkItemCapabilities.Read, (_, _) => Task.FromResult(Item))
             .RegisterCapability<PrepareGitWorkspaceRequest, GitWorkspaceResult>(GitWorkspaceCapabilities.Prepare, (request, _) =>
             {
@@ -204,8 +234,10 @@ public sealed class SoftwareQaVmTests : IDisposable
             {
                 ModelCalls++;
                 Assert.Contains("assigned QA VM", request.GetRawText());
-                Assert.Equal(Source, File.ReadAllText(System.IO.Path.Combine(Path, "source.txt")));
+                if (!deployed) Assert.Equal(Source, File.ReadAllText(System.IO.Path.Combine(Path, "source.txt")));
+                else Assert.Contains("verified QA deployment", request.GetRawText());
                 var command = OperatingSystem.IsWindows() ? "Get-Content -LiteralPath source.txt" : "cat source.txt";
+                if (deployed) command = command.Replace("source.txt", "site/index.html");
                 if (ModelCalls == 1)
                     return Task.FromResult(JsonSerializer.SerializeToElement(new
                     {
@@ -219,7 +251,9 @@ public sealed class SoftwareQaVmTests : IDisposable
                 if (mutateSource) File.WriteAllText(System.IO.Path.Combine(Path, "source.txt"), "changed");
                 var report = new SoftwareQaOutcome("Passed", "Observed local validation", [new(Criterion, "Passed", "fixture")],
                     [new(command, "Passed", 0, Source)], [], []);
-                var reportRoot = System.IO.Path.Combine(Path, ".csweet");
+                var workspace = deployed ? Directory.EnumerateDirectories(System.IO.Path.GetTempPath(), "csweet-qa-*")
+                    .Select(root => System.IO.Path.Combine(root, "repositories", RepositoryId.ToString("N"))).Single(Directory.Exists) : Path;
+                var reportRoot = System.IO.Path.Combine(workspace, ".csweet");
                 Directory.CreateDirectory(reportRoot);
                 File.WriteAllText(System.IO.Path.Combine(reportRoot, "qa-outcome.json"), JsonSerializer.Serialize(report, Json));
                 return Task.FromResult(JsonSerializer.SerializeToElement(new

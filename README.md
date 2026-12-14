@@ -73,3 +73,7 @@ Packages stay local to the job and are never pushed to NuGet. The job summary an
 artifact record origins, source commits and SHA-256 hashes. Private source repositories require the optional
 `CSWEET_DEPENDENCY_READ_TOKEN` Actions secret with read access to the dependency repositories.
 Run `python3 scripts/test-ci-dependencies.py` for the offline resolver regression tests.
+
+## Project pipelines (2.1.0)
+
+Use the assigned immutable QA site without a Git checkout or product rebuild for pipeline-backed web reviews. Preserve source verification for other assignments. Review `platform.pipeline.qa-artifact.v1` when updating the installation.
