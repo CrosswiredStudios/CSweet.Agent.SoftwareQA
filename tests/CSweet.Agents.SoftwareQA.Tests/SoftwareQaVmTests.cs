@@ -35,12 +35,14 @@ public sealed class SoftwareQaVmTests : IDisposable
     private static readonly string Commit = new('a', 40);
 
     [Theory, Trait("Category", "AgentHarness")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Quality_callback_materializes_the_exact_candidate_in_the_agent_vm(bool mutateSource)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Quality_callback_materializes_the_exact_candidate_in_the_agent_vm(bool mutateSource, bool missingEvidence)
     {
         var fixture = new Fixture();
         var assignment = fixture.Assignment();
+        fixture.MissingEvidence = missingEvidence;
         var runtime = fixture.Runtime(mutateSource)
             .RegisterCapability<CleanupGitWorkspaceRequest, GitWorkspaceCleanupResult>(GitWorkspaceCapabilities.Cleanup, (request, _) =>
             {
@@ -54,7 +56,13 @@ public sealed class SoftwareQaVmTests : IDisposable
             var result = await host.ExecuteCapabilityAsync(WorkManagementCapabilityNames.ExecutionRun, assignment);
             Assert.True(result.Succeeded, result.Error);
             var outcome = result.Value!.Value.Deserialize<WorkExecutionOutcomeV1>(Json)!;
-            if (mutateSource)
+            if (missingEvidence)
+            {
+                Assert.Equal("blocked", outcome.OutcomeCode);
+                Assert.Contains("Missing QA evidence", outcome.Summary);
+                Assert.Equal(2, fixture.Audits);
+            }
+            else if (mutateSource)
             {
                 Assert.Equal("blocked", outcome.OutcomeCode);
                 Assert.Contains("changed original source", outcome.Summary);
@@ -66,8 +74,8 @@ public sealed class SoftwareQaVmTests : IDisposable
                 Assert.Equal(Commit, Assert.Single(outcome.Evidence).Value);
             }
             Assert.True(fixture.Pulls > 0);
-            Assert.Equal(2, fixture.ModelCalls);
-            Assert.Equal(mutateSource ? 0 : 1, fixture.Cleanups);
+            Assert.Equal(missingEvidence ? 3 : 2, fixture.ModelCalls);
+            Assert.Equal(mutateSource || missingEvidence ? 0 : 1, fixture.Cleanups);
         }
         finally { fixture.RemoveWorkspace(); }
     }
@@ -175,6 +183,8 @@ public sealed class SoftwareQaVmTests : IDisposable
         internal Guid WorkspaceId { get; } = Guid.NewGuid();
         internal Guid RepositoryId { get; } = Guid.NewGuid();
         private string Path => PlatformGitWorkspaceClient.LocalWorkspacePath(WorkspaceId);
+        internal bool MissingEvidence { get; set; }
+        internal int Audits { get; private set; }
         internal int ModelCalls { get; private set; }
         internal int Pulls { get; private set; }
         internal int Cleanups { get; set; }
@@ -232,6 +242,14 @@ public sealed class SoftwareQaVmTests : IDisposable
             })
             .RegisterCapability<JsonElement, JsonElement>(PlatformCapabilities.LlmChatStream, (request, _) =>
             {
+                if (request.GetRawText().Contains("Audit the proposed QA pass"))
+                {
+                    Audits++;
+                    return Task.FromResult(JsonSerializer.SerializeToElement(new { text = JsonSerializer.Serialize(new {
+                        assessments = new[] { new { supported = !MissingEvidence, requiresJourney = false,
+                            reason = MissingEvidence ? "Existing consumers have not been checked." : "Observed source content." } }
+                    }) }));
+                }
                 ModelCalls++;
                 Assert.Contains("assigned QA VM", request.GetRawText());
                 Assert.Contains("git_blame", request.GetRawText());

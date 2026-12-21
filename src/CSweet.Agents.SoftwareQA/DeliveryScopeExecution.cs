@@ -23,7 +23,7 @@ public sealed partial class SoftwareQaAgent
                 return await DeliveryScopeReview.ExecuteAsync(assignment, context, client, ct);
             }
             await using var workspace = await DeliveryCandidateWorkspace.MaterializeAsync(assignment, context, ct);
-            await RunHarnessAsync(workspace.Path,
+            var run = await RunHarnessAsync(workspace.Path,
                 (assignment.QualityDeployment == null ? "" : DeliveryInstructions.Review + "\n") +
                 "Run full aggregate testing and regression for EVERY repository under repositories/<repositoryId N format>, and QA all exact documents under documents/. " +
                 "Do not change source. Every validation command must include the repository identifier in its path. " +
@@ -31,7 +31,7 @@ public sealed partial class SoftwareQaAgent
                 "validations:[{command,status,exitCode,diagnosticExcerpt}],findings:[{title,severity,description,reproductionSteps,expectedBehavior,actualBehavior,evidence}],remainingRisks:[]}. " +
                 "Use Passed|Failed|Blocked statuses, cover every exact criterion and retain the supplied complete candidate digest.\n" +
                 JsonSerializer.Serialize(new { assignment.Scope, assignment.Instructions, Candidate = candidate, Planning = input?.Planning }), context, ct);
-            var report = await ReadOutcomeAsync(workspace.Path, ct);
+            var report = run.Report!;
             if (report.DeliveryCandidateDigest != candidate.Digest) throw new InvalidOperationException("QA did not identify the exact complete candidate digest.");
             await workspace.VerifySourceUnchangedAsync(ct);
             var approved = report.Verdict == QualityVerdicts.Passed;

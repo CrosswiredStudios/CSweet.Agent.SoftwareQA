@@ -78,6 +78,10 @@ Run `python3 scripts/test-ci-dependencies.py` for the offline resolver regressio
 
 Use the assigned immutable QA site without a Git checkout or product rebuild for pipeline-backed web reviews. Preserve source verification for other assignments. Review `platform.pipeline.qa-artifact.v1` when updating the installation.
 
+## [Version 2.2.1](releases/2.2.1.md)
+
+QA reviews evidence for ordered journeys, affected consumers and reproducible validation.
+
 ## Git history in [version 2.2.0](releases/2.2.0.md)
 
 Use `git_blame` to trace assigned lines to their last edit and `git_show` to inspect the commit message, first-parent patch and accessible tickets. Both tools use the read-only `git.history.read.v1` capability in Agent SDK 5.69.0. History provides context only. It grants no approval or write access.

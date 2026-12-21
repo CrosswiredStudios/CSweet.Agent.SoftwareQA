@@ -72,9 +72,9 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         try
         {
             var response = await RunHarnessAsync(
-                path, JsonSerializer.Serialize(input), context, cancellationToken);
+                path, JsonSerializer.Serialize(input), context, cancellationToken, structured: false);
             return AgentWorkResult.Success(new SoftwareQaResponse(
-                request.WorkId, "Reported", response, DateTimeOffset.UtcNow));
+                request.WorkId, "Reported", response.Text, DateTimeOffset.UtcNow));
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception exception)
@@ -174,10 +174,10 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
                 throw new InvalidOperationException("The reserved site does not match the approved integration.");
             await using var deployed = await DeliveryCandidateWorkspace.OpenDeploymentAsync(assignment, context, cancellationToken);
             var root = Path.Combine(deployed.Path, "repositories", quality.RepositoryId.ToString("N"));
-            await RunHarnessAsync(root, DeliveryInstructions.Review + "\n" + BuildPrompt(operationId, item, quality)
+            var result = await RunHarnessAsync(root, DeliveryInstructions.Review + "\n" + BuildPrompt(operationId, item, quality)
                 .Replace("Run real repository checks", "Run real functional checks on site"), context, cancellationToken,
                 context.Platform.Git.History(new GitHistoryAssignment(item.Id, assignmentRevision, quality.SourceCommitSha)));
-            var report = await ReadOutcomeAsync(root, cancellationToken);
+            var report = result.Report!;
             ValidateOutcome(report, quality);
             await deployed.VerifySourceUnchangedAsync(cancellationToken);
             return report;
@@ -191,8 +191,8 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         var path = workspace.Path;
         ResetOutcome(path);
         var prompt = BuildPrompt(operationId, item, quality);
-        await RunHarnessAsync(path, prompt, context, cancellationToken, context.Platform.Git.History(workspace, assignmentRevision));
-        var outcome = await ReadOutcomeAsync(path, cancellationToken);
+        var run = await RunHarnessAsync(path, prompt, context, cancellationToken, context.Platform.Git.History(workspace, assignmentRevision));
+        var outcome = run.Report!;
         ValidateOutcome(outcome, quality);
         await exact.VerifySourceUnchangedAsync(cancellationToken);
         var inspection = await context.Platform.Git.InspectAsync(
@@ -211,9 +211,9 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         return outcome;
     }
 
-    private async Task<string> RunHarnessAsync(
+    private async Task<(string Text, SoftwareQaOutcome? Report)> RunHarnessAsync(
         string path, string prompt, AgentRuntimeContext context,
-        CancellationToken cancellationToken, GitHistoryTools? history = null)
+        CancellationToken cancellationToken, GitHistoryTools? history = null, bool structured = true)
     {
         var provider = Settings.GetGuid("llmProviderId")
             ?? throw new InvalidOperationException("Configure an approved LLM provider.");
@@ -237,8 +237,27 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         history?.Attach(options.ChatOptions!);
         AIAgent harness = chat.AsHarnessAgent(options);
         var session = await harness.CreateSessionAsync(cancellationToken);
-        var response = await harness.RunAsync(prompt, session, null, cancellationToken);
-        return response.Text ?? throw new InvalidOperationException("QA harness returned no report.");
+        var response = await harness.RunAsync(QualityEvidenceReview.Guidance + prompt, session, null, cancellationToken);
+        if (!structured) return (response.Text ?? throw new InvalidOperationException("QA harness returned no report."), null);
+        var observations = new List<string>();
+        for (var attempt = 0; ; attempt++)
+        {
+            var report = await ReadOutcomeAsync(path, cancellationToken);
+            if (report.Verdict != QualityVerdicts.Passed) return (response.Text ?? "", report);
+            foreach (var result in response.Messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>())
+            {
+                var text = result.Result?.ToString() ?? "";
+                observations.Add(text.Length <= 3000 ? text : text[..1500] + " [excerpt] " + text[^1500..]);
+            }
+            var gaps = await QualityEvidenceReview.GapsAsync(chat, report.Criteria.Select(c => c.Criterion).ToArray(),
+                report, new { assignment = prompt, results = observations.TakeLast(16) }, cancellationToken);
+            if (gaps.Count == 0) return (response.Text ?? "", report);
+            var feedback = "Missing QA evidence. " + string.Join(" ", gaps);
+            if (attempt == 1) throw new InvalidOperationException(feedback);
+            response = await harness.RunAsync(feedback +
+                " Collect the missing observations or report the blocker. Write the complete .csweet/qa-outcome.json again.",
+                session, null, cancellationToken);
+        }
     }
 
     private static string BuildPrompt(Guid eventId, WorkItem item, SoftwareQualityBrief quality) =>
