@@ -234,6 +234,8 @@ public sealed class SoftwareQaVmTests : IDisposable
             {
                 ModelCalls++;
                 Assert.Contains("assigned QA VM", request.GetRawText());
+                Assert.Contains("git_blame", request.GetRawText());
+                Assert.Contains("git_show", request.GetRawText());
                 if (!deployed) Assert.Equal(Source, File.ReadAllText(System.IO.Path.Combine(Path, "source.txt")));
                 else Assert.Contains("verified QA deployment", request.GetRawText());
                 var command = OperatingSystem.IsWindows() ? "Get-Content -LiteralPath source.txt" : "cat source.txt";

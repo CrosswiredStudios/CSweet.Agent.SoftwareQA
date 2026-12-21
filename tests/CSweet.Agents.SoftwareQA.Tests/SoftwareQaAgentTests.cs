@@ -54,6 +54,7 @@ public sealed class SoftwareQaAgentTests
                 PlatformCapabilities.LlmChatStream,
                 WorkItemCapabilities.Read,
                 GitWorkspaceCapabilities.Prepare,
+                GitWorkspaceCapabilities.History,
                 GitWorkspaceCapabilities.Inspect,
                 GitWorkspaceCapabilities.Cleanup, TaskDeliveryCapabilities.Read, TaskDeliveryCapabilities.Quality, PlatformGitWorkspaceClient.SyncCapability, TaskDeliveryCapabilities.List,
                 ..DelegationCapabilities.All, PlatformCapabilities.OrganizationSnapshotRead, CommunicationCapabilities.ChatRead

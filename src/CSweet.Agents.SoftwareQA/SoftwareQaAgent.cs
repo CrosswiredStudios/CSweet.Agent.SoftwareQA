@@ -175,7 +175,8 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
             await using var deployed = await DeliveryCandidateWorkspace.OpenDeploymentAsync(assignment, context, cancellationToken);
             var root = Path.Combine(deployed.Path, "repositories", quality.RepositoryId.ToString("N"));
             await RunHarnessAsync(root, DeliveryInstructions.Review + "\n" + BuildPrompt(operationId, item, quality)
-                .Replace("Run real repository checks", "Run real functional checks on site"), context, cancellationToken);
+                .Replace("Run real repository checks", "Run real functional checks on site"), context, cancellationToken,
+                context.Platform.Git.History(new GitHistoryAssignment(item.Id, assignmentRevision, quality.SourceCommitSha)));
             var report = await ReadOutcomeAsync(root, cancellationToken);
             ValidateOutcome(report, quality);
             await deployed.VerifySourceUnchangedAsync(cancellationToken);
@@ -190,7 +191,7 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
         var path = workspace.Path;
         ResetOutcome(path);
         var prompt = BuildPrompt(operationId, item, quality);
-        await RunHarnessAsync(path, prompt, context, cancellationToken);
+        await RunHarnessAsync(path, prompt, context, cancellationToken, context.Platform.Git.History(workspace, assignmentRevision));
         var outcome = await ReadOutcomeAsync(path, cancellationToken);
         ValidateOutcome(outcome, quality);
         await exact.VerifySourceUnchangedAsync(cancellationToken);
@@ -212,7 +213,7 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
 
     private async Task<string> RunHarnessAsync(
         string path, string prompt, AgentRuntimeContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, GitHistoryTools? history = null)
     {
         var provider = Settings.GetGuid("llmProviderId")
             ?? throw new InvalidOperationException("Configure an approved LLM provider.");
@@ -230,9 +231,11 @@ public sealed partial class SoftwareQaAgent : CSweetAgentBase
             ? context.CreateChatClient(selection)
             : await _llmFactory.CreateChatClientAsync(selection, cancellationToken);
         await using var shell = SoftwareQaHarness.CreateShell(path);
-        AIAgent harness = chat.AsHarnessAgent(await CalendarHarness.ConfigureAsync(context, SoftwareQaHarness.CreateOptions(
+        var options = await CalendarHarness.ConfigureAsync(context, SoftwareQaHarness.CreateOptions(
             context.Identity?.DisplayName ?? SoftwareQaProfile.DisplayName,
-            path, shell, Settings.GetString("customInstructions"), contextTokens, outputTokens), cancellationToken));
+            path, shell, Settings.GetString("customInstructions"), contextTokens, outputTokens), cancellationToken);
+        history?.Attach(options.ChatOptions!);
+        AIAgent harness = chat.AsHarnessAgent(options);
         var session = await harness.CreateSessionAsync(cancellationToken);
         var response = await harness.RunAsync(prompt, session, null, cancellationToken);
         return response.Text ?? throw new InvalidOperationException("QA harness returned no report.");
