@@ -1,5 +1,7 @@
 # C-Sweet Software QA
 
+[Version 2.3.0](releases/2.3.0.md) uses SDK 5.80.0 for shared ticket discussions and recovery within existing permissions.
+
 First-party protocol-v2 quality agent. It validates the exact PR commit assigned by C-Sweet,
 traces evidence to acceptance criteria, and submits a structured `Passed`, `Failed`, or `Blocked`
 verdict to the deterministic delivery coordinator.
